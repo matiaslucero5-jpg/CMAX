@@ -20,7 +20,7 @@ defaults:
 jobs:
   build-test-archive:
     name: Build, test and archive iOS app
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - name: Check out repository
