@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: cmax-ios-intel-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 defaults:
   run:
@@ -54,28 +54,6 @@ jobs:
           xcodebuild build -project CMAX.xcodeproj -scheme CMAX \
             -configuration Debug -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$PWD/build/DerivedData"
-
-      - name: Choose an iPhone simulator
-        id: simulator
-        shell: bash
-        run: |
-          DEVICE=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          data = json.load(sys.stdin)["devices"]
-          devices = [(runtime, device) for runtime, items in data.items()
-                     if "iOS" in runtime for device in items if device["name"].startswith("iPhone")]
-          if not devices:
-              raise SystemExit("No iPhone simulator is available.")
-          devices.sort(key=lambda pair: (pair[0], "Pro" in pair[1]["name"], pair[1]["name"]), reverse=True)
-          print(devices[0][1]["udid"])')
-          echo "id=$DEVICE" >> "$GITHUB_OUTPUT"
-
-      - name: Run unit and UI tests
-        run: |
-          xcodebuild test -project CMAX.xcodeproj -scheme CMAX \
-            -configuration Debug -destination 'platform=iOS Simulator,id=${{ steps.simulator.outputs.id }}' \
-            -derivedDataPath "$PWD/build/DerivedData" \
-            -resultBundlePath "$PWD/build/CMAXTests.xcresult"
 
       - name: Archive simulator build
         run: |
@@ -122,6 +100,29 @@ jobs:
             CMAX/build/CMAX-1.0.0-unsigned.ipa
             CMAX/build/CMAX-1.0.0-unsigned.xcarchive.zip
           if-no-files-found: error
+
+      - name: Choose an iPhone simulator
+        id: simulator
+        shell: bash
+        run: |
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)["devices"]
+          devices = [(runtime, device) for runtime, items in data.items()
+                     if "iOS" in runtime for device in items if device["name"].startswith("iPhone")]
+          if not devices:
+              raise SystemExit("No iPhone simulator is available.")
+          devices.sort(key=lambda pair: (pair[0], "Pro" in pair[1]["name"], pair[1]["name"]), reverse=True)
+          print(devices[0][1]["udid"])')
+          echo "id=$DEVICE" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit and UI tests
+        timeout-minutes: 15
+        run: |
+          xcodebuild test -project CMAX.xcodeproj -scheme CMAX \
+            -configuration Debug -destination 'platform=iOS Simulator,id=${{ steps.simulator.outputs.id }}' \
+            -derivedDataPath "$PWD/build/DerivedData" \
+            -resultBundlePath "$PWD/build/CMAXTests.xcresult"
 
       - name: Upload test results
         if: always()
