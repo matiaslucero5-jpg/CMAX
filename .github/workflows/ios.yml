@@ -1,0 +1,107 @@
+name: CMAX iOS CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cmax-ios-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: CMAX
+
+jobs:
+  build-test-archive:
+    name: Build, test and archive iOS app
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Select Xcode 26 or newer
+        shell: bash
+        run: |
+          XCODE=$(python3 - <<'PY'
+          import glob, re
+          candidates = []
+          for path in glob.glob("/Applications/Xcode_*.app"):
+              match = re.search(r"Xcode_(\\d+(?:\\.\\d+)*)\\.app$", path)
+              if match:
+                  version = tuple(map(int, match.group(1).split(".")))
+                  if version[0] >= 26:
+                      candidates.append((version, path))
+          if not candidates:
+              raise SystemExit("Xcode 26 or newer was not found.")
+          print(max(candidates)[1])
+          PY
+          )
+          sudo xcode-select --switch "$XCODE"
+          xcodebuild -version
+
+      - name: Resolve package dependencies
+        run: xcodebuild -resolvePackageDependencies -project CMAX.xcodeproj -scheme CMAX
+
+      - name: Build simulator app
+        run: |
+          xcodebuild build -project CMAX.xcodeproj -scheme CMAX \
+            -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$PWD/build/DerivedData"
+
+      - name: Choose an iPhone simulator
+        id: simulator
+        shell: bash
+        run: |
+          DEVICE=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)["devices"]
+          devices = [(runtime, device) for runtime, items in data.items()
+                     if "iOS" in runtime for device in items if device["name"].startswith("iPhone")]
+          if not devices:
+              raise SystemExit("No iPhone simulator is available.")
+          devices.sort(key=lambda pair: (pair[0], "Pro" in pair[1]["name"], pair[1]["name"]), reverse=True)
+          print(devices[0][1]["udid"])')
+          echo "id=$DEVICE" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit and UI tests
+        run: |
+          xcodebuild test -project CMAX.xcodeproj -scheme CMAX \
+            -configuration Debug -destination 'platform=iOS Simulator,id=${{ steps.simulator.outputs.id }}' \
+            -derivedDataPath "$PWD/build/DerivedData" \
+            -resultBundlePath "$PWD/build/CMAXTests.xcresult"
+
+      - name: Archive simulator build
+        run: |
+          xcodebuild archive -project CMAX.xcodeproj -scheme CMAX \
+            -configuration Release -destination 'generic/platform=iOS Simulator' \
+            -archivePath "$PWD/build/CMAX-Simulator.xcarchive"
+
+      - name: Package simulator artifacts
+        run: |
+          test -d build/CMAX-Simulator.xcarchive/Products/Applications/CMAX.app
+          ditto -c -k --sequesterRsrc --keepParent build/CMAX-Simulator.xcarchive build/CMAX-Simulator-Archive.zip
+          ditto -c -k --sequesterRsrc --keepParent build/CMAX-Simulator.xcarchive/Products/Applications/CMAX.app build/CMAX-Simulator-App.zip
+
+      - name: Upload simulator artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: CMAX-simulator
+          path: |
+            CMAX/build/CMAX-Simulator-Archive.zip
+            CMAX/build/CMAX-Simulator-App.zip
+          if-no-files-found: error
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: CMAX-test-results
+          path: CMAX/build/CMAXTests.xcresult
+          if-no-files-found: warn
