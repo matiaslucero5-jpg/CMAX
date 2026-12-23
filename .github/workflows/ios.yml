@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: cmax-ios-${{ github.workflow }}-${{ github.ref }}
+  group: cmax-ios-intel-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 defaults:
@@ -20,7 +20,7 @@ defaults:
 jobs:
   build-test-archive:
     name: Build, test and archive iOS app
-    runs-on: macos-15
+    runs-on: macos-26-intel
     timeout-minutes: 60
     steps:
       - name: Check out repository
